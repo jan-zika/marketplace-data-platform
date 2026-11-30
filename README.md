@@ -111,9 +111,22 @@ The `app/` folder contains a full-stack web app for exploring trade routes betwe
 - **Show top routes** mode: displays the top N routes globally, independent of city selection
 - **Left panel**: scrollable city tiles with per-city stats and individual deselect buttons
 - **Resizable** panel/map split
-- **Phones and tablets** (below 1024 px): one scrolling column with the header, the map fitted to Brazil and the
-  city panel; view mode and metric fold into the menu button; controls are at least 44 px tall and text at least
-  12 px. The desktop layout from 1024 px up is unchanged.
+- **Phones and tablets** (below 1024 px, rebuilt 2026-11-30): the app fills the screen and does not scroll as a
+  page, so a drag always moves the map. Header, map, and a sheet at the bottom for the city panel (closed: one line
+  with the selection; open: actions, search and city tiles, scrolling inside the sheet). View mode, metric and map
+  theme are behind the menu button; the color scale is a chip on the map. Circles shrink with the zoom level so the
+  country in view is not one blob, and the map frames the routes shown on every change of the selection. Controls
+  are at least 44 px, text at least 12 px. Reason for the rebuild: the layout of 2026-11-22 was a scrolling page
+  with the map in it, where the map and the page competed for the same drag, the country was cut off on opening
+  and the circles merged.
+- **The view is in the address** (`app/frontend/src/urlState.js`): `?view=seller|buyer|both`,
+  `metric=count|value|distance|freight`, `cities=sao paulo|sp,rio de janeiro|rj`, `per=150` (routes per city),
+  `top=50` (the country's top routes instead of cities), `theme=light`. A view can be linked and reloaded; the
+  df1.io screenshots are captured from such addresses. Without parameters the app opens on the 150 largest routes
+  of the largest seller city, framed to fit, so a visitor first sees routes and not a map of dots.
+- **Log color scale** (2026-11-30): circle and route colors use the same log position as the circle sizes, and
+  routes are scaled between the smallest and the largest route shown. On the earlier linear scale one city and one
+  route took the top of the scale and everything else was the lowest blue. Stronger routes are drawn on top.
 - **Branding:** DF1 palette, the DF1 brand kit favicon set and the df1.io logo linking to https://df1.io
 
 ### Live Demo

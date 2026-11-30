@@ -2,24 +2,35 @@ import { useEffect, useRef, useState, useMemo } from 'react'
 import { fetchCities, fetchRoutes } from './api.js'
 import BrazilMap from './components/BrazilMap.jsx'
 import useIsMobile from './useIsMobile.js'
+import { METRICS, readUrlState, writeUrlState } from './urlState.js'
+
+// The view the address asks for (or the default view), read once at start: urlState.js.
+const START = readUrlState()
+const LAYER_KEYS = {
+  seller: ['seller_order_count', 'seller_revenue', 'seller_avg_distance', 'seller_avg_freight'],
+  buyer:  ['buyer_order_count', 'buyer_spend', 'buyer_avg_distance', 'buyer_avg_freight'],
+  both:   ['both_order_count', 'both_gmv'],
+}
 
 export default function App() {
   const mobile                            = useIsMobile()
   const [menuOpen, setMenuOpen]           = useState(false)
+  const [sheetOpen, setSheetOpen]         = useState(false)
+  const [darkMode, setDarkMode]           = useState(START.theme !== 'light')
   const [cities, setCities]               = useState([])
   const [routes, setRoutes]               = useState([])
   const [loading, setLoading]             = useState(true)
   const [error, setError]                 = useState(null)
   // ordered array of keys — newest first
   const [selectedOrder, setSelectedOrder] = useState([])
-  const [activeLayer, setActiveLayer]     = useState('seller_order_count')
-  const [showAllRoutes, setShowAllRoutes]  = useState(false)
-  const showAllRoutesRef = useRef(false)
-  const [topRoutes, setTopRoutes]         = useState(50)
-  const [routesPerCity, setRoutesPerCity]  = useState(50)
+  const [activeLayer, setActiveLayer]     = useState(LAYER_KEYS[START.view][METRICS.indexOf(START.metric)])
+  const [showAllRoutes, setShowAllRoutes]  = useState(START.top > 0)
+  const showAllRoutesRef = useRef(START.top > 0)
+  const [topRoutes, setTopRoutes]         = useState(START.top || 50)
+  const [routesPerCity, setRoutesPerCity]  = useState(START.per)
   const [routesShown, setRoutesShown]     = useState(0)
   const [visibleRouteData, setVisibleRouteData] = useState([])
-  const [viewMode, setViewMode]           = useState('seller')
+  const [viewMode, setViewMode]           = useState(START.view)
   const [searchTerm, setSearchTerm]       = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
   const [panelWidth, setPanelWidth]       = useState(280)
@@ -36,6 +47,11 @@ export default function App() {
         }))
         setCities(enriched)
         setRoutes(r)
+        // Cities named in the address (or the default city) that exist in the data, in the order given.
+        if (!START.top) {
+          const known = new Set(enriched.map(city => city.city_key || `${city.city}|${city.state}`))
+          setSelectedOrder(START.cities.filter(k => known.has(k)))
+        }
       })
       .catch(e => setError(e.message))
       .finally(() => setLoading(false))
@@ -158,6 +174,19 @@ export default function App() {
 
   const layers = layerDefs[viewMode]
   const selCount = selectedOrder.length
+
+  // Keep the address in step with the view, so it can be linked and reloaded (urlState.js).
+  useEffect(() => {
+    if (loading) return
+    writeUrlState({
+      view: viewMode,
+      metric: METRICS[Math.max(0, layers.findIndex(l => l.key === activeLayer))],
+      cities: selectedOrder,
+      per: routesPerCity,
+      top: showAllRoutes ? topRoutes : 0,
+      theme: darkMode ? 'dark' : 'light',
+    })
+  }, [loading, viewMode, activeLayer, selectedOrder, routesPerCity, showAllRoutes, topRoutes, darkMode])
 
   // Ordered selected cities (newest first = selectedOrder order)
   const cityMap = useMemo(() => {
@@ -407,6 +436,8 @@ export default function App() {
           viewMode={viewMode}
           isShowAllActive={showAllRoutes}
           mobile={mobile}
+          darkMode={darkMode}
+          onToggleDark={() => setDarkMode(d => !d)}
         />
       )}
       {loading && (
@@ -422,49 +453,60 @@ export default function App() {
     </>
   )
 
-  // ── Phone and tablet: one column (header, map, city panel); the page scrolls, controls collapse ──
+  // ── Phone and tablet: the app fills the screen and does not scroll as a page, so a drag always moves the map.
+  // Header, map, and a sheet at the bottom that holds the city panel: closed it shows one line, open it scrolls
+  // inside itself. View, metric and theme are behind the menu button.
   if (mobile) {
+    const summary = showAllRoutes
+      ? `Top ${topRoutes} routes`
+      : selCount > 0 ? `${selCount} ${selCount === 1 ? 'city' : 'cities'} · ${routesShown} routes` : 'No city selected'
     return (
-      <div className="app-mobile" style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+      <div className="app-mobile">
 
-        <header style={{
-          position: 'sticky', top: 0, zIndex: 1100,
-          padding: '4px 16px 8px', background: 'var(--color-surface)', borderBottom: '1px solid var(--color-border)',
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            {logoLink}
-            <h1 style={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: '16px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              Marketplace trade routes
-            </h1>
-            <button onClick={() => setMenuOpen(o => !o)} aria-expanded={menuOpen} aria-controls="map-options"
-              aria-label={menuOpen ? 'Close map options' : 'Map options'} title="Map options"
-              className={menuOpen ? 'active' : ''}
-              style={{ width: 44, height: 44, padding: 0, flexShrink: 0, fontSize: 20, lineHeight: 1 }}>
-              <span aria-hidden="true">{menuOpen ? '✕' : '☰'}</span>
-            </button>
+        <header className="m-header">
+          {logoLink}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h1 className="m-title">Marketplace trade routes</h1>
+            <div className="m-sub">{loading || error ? statusText : `${viewLabel} · ${activeLayerLabel}`}</div>
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: '10px', rowGap: 2, fontSize: '12px', color: 'var(--color-muted)' }}>
-            <span>{statusText}</span>
-            <span>{viewLabel} · {activeLayerLabel}{routesShown > 0 ? ` · ${routesShown} routes shown` : ''}</span>
-          </div>
-
-          {menuOpen && (
-            <div id="map-options" style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '10px' }}>
-              <span style={{ fontSize: '12px', color: 'var(--color-muted)' }}>Cities as</span>
-              {viewModeControl}
-              <span style={{ fontSize: '12px', color: 'var(--color-muted)', marginTop: 4 }}>Size and color by</span>
-              {layerControl}
-              <div style={{ marginTop: 4 }}>{dataCredit}</div>
-            </div>
-          )}
+          <button onClick={() => setMenuOpen(o => !o)} aria-expanded={menuOpen} aria-controls="map-options"
+            aria-label={menuOpen ? 'Close map options' : 'Map options'} title="Map options"
+            className={menuOpen ? 'active' : ''}
+            style={{ width: 44, height: 44, padding: 0, flexShrink: 0, fontSize: 20, lineHeight: 1 }}>
+            <span aria-hidden="true">{menuOpen ? '✕' : '☰'}</span>
+          </button>
         </header>
 
-        <main style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-          <div className="map-mobile">{mapArea}</div>
-          <section aria-label="Selected cities" style={{ flex: 1, background: 'var(--color-surface)' }}>
-            {panelControls}
-            {tiles}
-            {!menuOpen && <div style={{ padding: '0 16px 24px' }}>{dataCredit}</div>}
+        <main className="m-main">
+          {menuOpen && (
+            <div id="map-options" className="m-menu">
+              <span className="m-label">Cities as</span>
+              {viewModeControl}
+              <span className="m-label">Size and color by</span>
+              {layerControl}
+              <span className="m-label">Map</span>
+              <button onClick={() => setDarkMode(d => !d)} style={{ fontSize: '14px', ...tap }}>
+                {darkMode ? '☀ Light map' : '🌙 Dark map'}
+              </button>
+              <div className="m-label" style={{ marginTop: 4 }}>{statusText}</div>
+              <div>{dataCredit}</div>
+            </div>
+          )}
+
+          <div className="m-map">{mapArea}</div>
+
+          <section className={'m-sheet' + (sheetOpen ? ' open' : '')} aria-label="Selected cities">
+            <div className="m-sheet-bar">
+              <button className="m-sheet-toggle" onClick={() => setSheetOpen(o => !o)} aria-expanded={sheetOpen} aria-controls="city-sheet">
+                <span className="m-grip" aria-hidden="true" />
+                <span className="m-summary">{summary}</span>
+                <span className="m-more">{sheetOpen ? 'Close' : 'Cities and search'}</span>
+              </button>
+            </div>
+            <div id="city-sheet" className="m-sheet-body" hidden={!sheetOpen}>
+              {panelControls}
+              {tiles}
+            </div>
           </section>
         </main>
       </div>

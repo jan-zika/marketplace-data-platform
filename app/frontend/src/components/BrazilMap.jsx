@@ -16,7 +16,7 @@ const ATTR = 'Tiles &copy; <a href="https://www.esri.com/">Esri</a>, HERE, Garmi
 const BRAZIL_CENTER = [-14.2, -51.9]
 const BRAZIL_ZOOM   = 4
 // Phones fit the country to the map width instead of using the fixed desktop zoom.
-const BRAZIL_BOUNDS = [[-33.8, -74.0], [5.3, -34.8]]
+const BRAZIL_BOUNDS = [[-33.8, -74.0], [5.3, -33.4]]
 
 // Normalised 0→1 → HSL gradient blue→red
 function intensityColor(norm) {
@@ -30,17 +30,24 @@ function cityKey(c) {
   return c.city_key || `${c.city}|${c.state}`
 }
 
+// Position of a value between min and max on a log scale, 0 to 1. Sizes and colors both use it: order counts
+// span four orders of magnitude (one city has 23,853 orders, most have a handful), so on a linear scale every
+// circle and every route but the largest took the lowest color.
+function logNorm(value, min, max) {
+  if (max <= min) return 0.5
+  const n = (Math.log1p(value) - Math.log1p(min)) / (Math.log1p(max) - Math.log1p(min))
+  return Math.min(1, Math.max(0, n))
+}
+
 // Log-scale radius: 4–28px
 function cityRadius(value, min, max) {
   if (max <= min) return 8
-  const norm = (Math.log1p(value) - Math.log1p(min)) / (Math.log1p(max) - Math.log1p(min))
-  return 4 + norm * 24
+  return 4 + logNorm(value, min, max) * 24
 }
 
-// Route line weight: 1–7px, relative to max in shown set
-function routeWeight(val, max) {
-  if (max <= 0) return 1
-  return 1 + Math.min((val / max) * 6, 6)
+// Route line weight: 1–6px, on the same log scale as the route colors
+function routeWeight(norm) {
+  return 1 + norm * 5
 }
 
 // Invalidate map size when the container resizes (handles divider drag)
@@ -58,7 +65,8 @@ function MapResizer({ containerRef }) {
 // Fly to last-added selected city
 function FlyToSelected({ cities, selectedOrder }) {
   const map = useMap()
-  const prevSize = useRef(0)
+  // Start from the selection the app opened with, so the opening view is framed by FitRoutes, not flown to.
+  const prevSize = useRef(selectedOrder.length)
   useEffect(() => {
     if (selectedOrder.length !== prevSize.current + 1) { prevSize.current = selectedOrder.length; return }
     prevSize.current = selectedOrder.length
@@ -67,6 +75,44 @@ function FlyToSelected({ cities, selectedOrder }) {
     if (!city?.lat || !city?.lng) return
     map.flyTo([city.lat, city.lng], Math.max(map.getZoom(), 6), { duration: 0.6 })
   }, [selectedOrder.length])
+  return null
+}
+
+// Frame the map on the routes shown. On every screen: once, for the view the app opens with. On phones also on
+// every change of the selection, because a phone cannot show a city close up and its far routes at once
+// (the desktop flies to the newest city instead, FlyToSelected). With no routes a phone frames the country.
+function FitRoutes({ routes, mobile, trigger }) {
+  const map = useMap()
+  const opened = useRef(false)
+  useEffect(() => {
+    if (opened.current && !mobile) return
+    const pts = []
+    for (const r of routes) {
+      if (!r.seller_lat || !r.seller_lng || !r.customer_lat || !r.customer_lng) continue
+      pts.push([r.seller_lat, r.seller_lng], [r.customer_lat, r.customer_lng])
+    }
+    map.invalidateSize()
+    if (pts.length >= 2) {
+      map.fitBounds(pts, { padding: mobile ? [22, 22] : [48, 48], maxZoom: 8, animate: opened.current, duration: 0.6 })
+    } else if (mobile) {
+      map.fitBounds(BRAZIL_BOUNDS, { padding: [10, 10], animate: opened.current })
+    }
+    opened.current = true
+  }, [trigger, mobile])
+  return null
+}
+
+// Phones: no "Leaflet" prefix in the attribution (the tile credit must stay and needs the width).
+function CompactAttribution({ mobile }) {
+  const map = useMap()
+  useEffect(() => { map.attributionControl?.setPrefix(mobile ? false : 'Leaflet') }, [map, mobile])
+  return null
+}
+
+// The zoom level, for circle sizes on phones.
+function ZoomWatcher({ onZoom }) {
+  const map = useMapEvents({ zoomend: () => onZoom(map.getZoom()) })
+  useEffect(() => { onZoom(map.getZoom()) }, [])
   return null
 }
 
@@ -86,9 +132,13 @@ const fmtR = (n) => n != null
 export default function BrazilMap({
   cities, routes, selectedKeys, selectedOrder, onCityClick,
   activeLayer, showAllRoutes, topRoutes, routesPerCity, onRoutesShown, onVisibleRoutes, viewMode, isShowAllActive, mobile = false,
+  darkMode = true, onToggleDark,
 }) {
-  const [darkMode, setDarkMode] = useState(true)
   const mapRef = useRef(null)
+  const [zoom, setZoom] = useState(BRAZIL_ZOOM)
+  // Phones: the desktop circle sizes (4 to 28 px) merge into one blob when the whole country is 390 px wide, so
+  // circles shrink with the zoom level: 40 percent with the country in view, full size from zoom 7.
+  const sizeFactor = mobile ? Math.min(1, Math.max(0.4, 0.4 + (zoom - 3.5) * 0.17)) : 1
 
   const anySelected = selectedKeys.size > 0
 
@@ -104,9 +154,7 @@ export default function BrazilMap({
   const sizeMax = sizeValues.length ? Math.max(...sizeValues) : 1
 
   function cityColor(c) {
-    const val  = c[activeLayer] ?? 0
-    const norm = sizeMax > sizeMin ? (val - sizeMin) / (sizeMax - sizeMin) : 0
-    return intensityColor(norm)
+    return intensityColor(logNorm(c[activeLayer] ?? 0, sizeMin, sizeMax))
   }
 
   // Map active layer → route sort field
@@ -145,17 +193,12 @@ export default function BrazilMap({
   useEffect(() => { onRoutesShown(visibleRoutes.length) }, [visibleRoutes.length])
   useEffect(() => { onVisibleRoutes(visibleRoutes) }, [visibleRoutes])
 
-  // Route color & thickness: normalised 0→max so the full gradient is always used
-  const routeMax = visibleRoutes.length
-    ? Math.max(...visibleRoutes.map(r => r[routeSortKey] ?? 0))
-    : 1
-
-  function routeColor(r) {
-    const norm = routeMax > 0 ? (r[routeSortKey] ?? 0) / routeMax : 0
-    return intensityColor(norm)
-  }
-
-  const maxRouteSortVal = routeMax || 1
+  // Route color and thickness: log position between the smallest and the largest route shown, so the whole
+  // gradient is used whatever the selection.
+  const routeVals = visibleRoutes.map(r => r[routeSortKey] ?? 0)
+  const routeMax = routeVals.length ? Math.max(...routeVals) : 1
+  const routeMin = routeVals.length ? Math.min(...routeVals) : 0
+  const routeNorm = (r) => logNorm(r[routeSortKey] ?? 0, routeMin, routeMax)
 
   // Cities to show in show-all mode: only those in visible routes
   const activeRouteKeys = useMemo(() => {
@@ -187,31 +230,44 @@ export default function BrazilMap({
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div ref={mapRef} style={{ flex: 1, position: 'relative' }}>
+        {mobile && (
+          <div className="m-legend" aria-label="Color scale, low to high">
+            <span>low</span>
+            <span className="m-legend-bar" />
+            <span>high</span>
+          </div>
+        )}
         <MapContainer
           {...(mobile
-            ? { bounds: BRAZIL_BOUNDS, boundsOptions: { padding: [4, 4] }, zoomSnap: 0.25 }
+            ? { bounds: BRAZIL_BOUNDS, boundsOptions: { padding: [10, 10] } }
             : { center: BRAZIL_CENTER, zoom: BRAZIL_ZOOM })}
+          zoomSnap={0.25}
           style={{ height: '100%', width: '100%' }}
           boxZoom={false}
         >
           <TileLayer attribution={ATTR} url={TILES[darkMode ? 'dark' : 'light'][0]} key={darkMode ? 'dark' : 'light'} maxZoom={16} />
           <TileLayer url={TILES[darkMode ? 'dark' : 'light'][1]} key={darkMode ? 'dark-labels' : 'light-labels'} maxZoom={16} />
           <MapResizer containerRef={mapRef} />
-          <FlyToSelected cities={cities} selectedOrder={selectedOrder} />
+          {!mobile && <FlyToSelected cities={cities} selectedOrder={selectedOrder} />}
+          <FitRoutes routes={visibleRoutes} mobile={mobile}
+            trigger={`${showAllRoutes ? 'top' : selectedOrder.join(',')}|${viewMode}`} />
+          <CompactAttribution mobile={mobile} />
+          <ZoomWatcher onZoom={setZoom} />
           <DragTooltipClearer />
 
           {/* ── Route lines ── */}
           {visibleRoutes.length > 0 && (
             <LayerGroup>
-              {visibleRoutes.map((r, i) => {
+              {[...visibleRoutes].sort((a, b) => (a[routeSortKey] ?? 0) - (b[routeSortKey] ?? 0)).map((r, i) => {
                 if (!r.seller_lat || !r.seller_lng || !r.customer_lat || !r.customer_lng) return null
-                const w = routeWeight(r[routeSortKey] ?? 0, maxRouteSortVal)
-                const color = routeColor(r)
+                const norm = routeNorm(r)
+                const w = routeWeight(norm)
+                const color = intensityColor(norm)
                 return (
                   <Polyline
                     key={i}
                     positions={[[r.seller_lat, r.seller_lng], [r.customer_lat, r.customer_lng]]}
-                    pathOptions={{ color, weight: w, opacity: 0.6, interactive: false }}
+                    pathOptions={{ color, weight: w, opacity: 0.35 + norm * 0.45, interactive: false }}
                   >
                     <Tooltip sticky>
                       <div style={{ fontWeight: 700 }}>{r.seller_city} → {r.customer_city}</div>
@@ -229,7 +285,7 @@ export default function BrazilMap({
           {visibleDestinations.length > 0 && (
             <LayerGroup>
               {visibleDestinations.map(d => (
-                <CircleMarker key={d.key} center={[d.lat, d.lng]} radius={5}
+                <CircleMarker key={d.key} center={[d.lat, d.lng]} radius={mobile ? 3.5 : 5}
                   pathOptions={{ color: '#fff', weight: 1.5, fillColor: '#a0aec0', fillOpacity: 0.7, interactive: false }}
                 />
               ))}
@@ -245,10 +301,13 @@ export default function BrazilMap({
               if (activeRouteKeys && !activeRouteKeys.has(cityKey(c))) return null
 
               const key        = cityKey(c)
-              const isSelected = selectedKeys.has(key)
-              const isDimmed   = anySelected && !isSelected
+              const inSelection = selectedKeys.has(key)
+              // Phones, top-routes view: every city on a shown route is in the selection; drawn with the white
+              // ring and the extra size they would cover the lines, so there they keep their plain circle.
+              const isSelected = inSelection && !(mobile && isShowAllActive)
+              const isDimmed   = anySelected && !inSelection
               const val        = c[activeLayer] ?? 0
-              const r          = mobile ? Math.max(6, cityRadius(val, sizeMin, sizeMax)) : cityRadius(val, sizeMin, sizeMax)
+              const r          = Math.max(mobile ? 3 : 0, cityRadius(val, sizeMin, sizeMax) * sizeFactor)
               const fill       = cityColor(c)
               const hasSeller  = c.seller_order_count > 0
               const hasBuyer   = c.buyer_order_count  > 0
@@ -257,10 +316,10 @@ export default function BrazilMap({
                 <CircleMarker
                   key={key}
                   center={[c.lat, c.lng]}
-                  radius={isSelected ? r + 4 : r}
+                  radius={isSelected ? r + (mobile ? 2 : 4) : r}
                   pathOptions={{
                     color:       isSelected ? '#fff' : fill,
-                    weight:      isSelected ? 2.5 : 1,
+                    weight:      isSelected ? (mobile ? 1.5 : 2.5) : 1,
                     fillColor:   fill,
                     fillOpacity: isDimmed ? 0.15 : isSelected ? 0.95 : 0.75,
                     opacity:     isDimmed ? 0.3 : 1,
@@ -295,28 +354,28 @@ export default function BrazilMap({
         </MapContainer>
       </div>
 
-      {/* Legend bar */}
-      <div style={{
-        display: 'flex', gap: mobile ? '8px 12px' : '16px', padding: mobile ? '0 16px' : '5px 12px',
-        background: 'var(--color-surface)', borderTop: '1px solid var(--color-border)',
-        fontSize: mobile ? '12px' : '11px', alignItems: 'center', flexShrink: 0, flexWrap: 'wrap',
-        ...(mobile ? { minHeight: 52 } : null),
-      }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <span style={{ color: 'var(--color-muted)' }}>{mobile ? 'Color:' : 'Color (circles & routes):'}</span>
-          <span style={{
-            display: 'inline-block', width: '60px', height: '10px', borderRadius: '3px',
-            background: 'linear-gradient(to right, hsl(220,80%,45%), hsl(110,90%,50%), hsl(0,100%,50%))',
-          }} />
-          {/* Phones: the header already names the metric, so the legend stays on one line next to the theme button */}
-          <span style={{ color: 'var(--color-muted)' }}>{mobile ? 'low → high' : `${activeLayer.replace(/_/g, ' ')} low→high`}</span>
-        </span>
-        <span style={{ marginLeft: 'auto' }}>
-          <button onClick={() => setDarkMode(d => !d)} style={mobile ? { fontSize: '13px', padding: '0 12px', minHeight: 44 } : { fontSize: '11px', padding: '2px 8px' }}>
-            {darkMode ? '☀ Light' : '🌙 Dark'}
-          </button>
-        </span>
-      </div>
+      {/* Legend: a chip on the map on phones (the theme button is in the menu there), a bar under it on desktop */}
+      {mobile ? null : (
+        <div style={{
+          display: 'flex', gap: '16px', padding: '5px 12px',
+          background: 'var(--color-surface)', borderTop: '1px solid var(--color-border)',
+          fontSize: '11px', alignItems: 'center', flexShrink: 0, flexWrap: 'wrap',
+        }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ color: 'var(--color-muted)' }}>Color (circles & routes):</span>
+            <span style={{
+              display: 'inline-block', width: '60px', height: '10px', borderRadius: '3px',
+              background: 'linear-gradient(to right, hsl(220,80%,45%), hsl(110,90%,50%), hsl(0,100%,50%))',
+            }} />
+            <span style={{ color: 'var(--color-muted)' }}>{`${activeLayer.replace(/_/g, ' ')} low→high`}</span>
+          </span>
+          <span style={{ marginLeft: 'auto' }}>
+            <button onClick={onToggleDark} style={{ fontSize: '11px', padding: '2px 8px' }}>
+              {darkMode ? '☀ Light' : '🌙 Dark'}
+            </button>
+          </span>
+        </div>
+      )}
     </div>
   )
 }

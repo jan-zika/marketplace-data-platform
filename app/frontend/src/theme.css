@@ -70,13 +70,58 @@ button.active {
 }
 
 /* ── Phones and tablets (below 1024 px, same breakpoint as useIsMobile.js) ──
-   One column that scrolls as a page: header, map, city panel. Desktop rules above stay untouched. */
+   The app fills the screen and never scrolls as a page, so a one-finger drag always moves the map: header, map,
+   and a sheet at the bottom for the city panel that scrolls inside itself. Desktop rules above stay untouched. */
 @media (max-width: 1023.98px) {
-  body, #root { height: auto; min-height: 100%; overflow: visible; }
+  body, #root { height: 100vh; height: 100dvh; }
   h1 { font: inherit; }
 
-  /* Map plus its legend: most of the first screen, leaving the panel actions in view */
-  .map-mobile { height: 62vh; height: clamp(320px, 62svh, 600px); display: flex; flex-direction: column; }
+  .app-mobile { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+  .m-header {
+    display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+    padding: 4px 12px 4px 16px; padding-top: max(4px, env(safe-area-inset-top));
+    background: var(--color-surface); border-bottom: 1px solid var(--color-border);
+  }
+  .m-title { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m-sub { font-size: 12px; color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m-label { font-size: 12px; color: var(--color-muted); }
+
+  .m-main { position: relative; flex: 1; min-height: 0; --sheet-bar: calc(56px + env(safe-area-inset-bottom)); }
+  /* The map ends where the closed sheet begins, so the sheet never covers the attribution. */
+  .m-map { position: absolute; inset: 0 0 var(--sheet-bar) 0; }
+
+  .m-menu {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 1200;
+    display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px;
+    background: var(--color-surface); border-bottom: 1px solid var(--color-border);
+    box-shadow: 0 12px 24px rgba(0,0,0,.45); max-height: 100%; overflow-y: auto;
+  }
+
+  .m-sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 1100;
+    display: flex; flex-direction: column; max-height: 72%;
+    background: var(--color-surface); border-top: 1px solid var(--color-border);
+    border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px rgba(0,0,0,.4);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .m-sheet-bar { flex-shrink: 0; }
+  .m-sheet-toggle {
+    position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    width: 100%; height: 56px; padding: 10px 16px 0; border: 0; border-radius: 14px 14px 0 0;
+    background: transparent; font-size: 14px; text-align: left;
+  }
+  .m-sheet-toggle:hover { background: transparent; }
+  .m-grip { position: absolute; top: 7px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--color-border); }
+  .m-summary { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m-more { flex-shrink: 0; color: var(--color-blue); font-size: 13px; }
+  .m-sheet-body { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; border-top: 1px solid var(--color-border); }
+
+  .m-legend {
+    position: absolute; top: 10px; right: 10px; z-index: 900; pointer-events: none;
+    display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 6px;
+    background: #1E253Fdd; border: 1px solid var(--color-border); color: var(--color-subtle); font-size: 12px;
+  }
+  .m-legend-bar { width: 54px; height: 8px; border-radius: 3px; background: linear-gradient(to right, hsl(220,80%,45%), hsl(110,90%,50%), hsl(0,100%,50%)); }
 
   /* Leaflet controls: 44 px tap targets, text at least 12 px */
   .leaflet-touch .leaflet-bar a { width: 44px; height: 44px; line-height: 44px; font-size: 22px; }
