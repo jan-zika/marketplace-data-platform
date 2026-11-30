@@ -131,9 +131,18 @@ The `app/` folder contains a full-stack web app for exploring trade routes betwe
 
 ### Live Demo
 
-Deployed on Netlify using static JSON (no backend required); a move to a Cloudflare Worker is prepared (see
-"Deploying to Cloudflare" below):
+Served as static JSON (no backend required) by the Cloudflare Worker `marketplace-data-platform` since the cutover
+of 2026-11-22 (see "Deploying to Cloudflare" below):
 **[https://marketplace.df1.io](https://marketplace.df1.io)**
+
+Deploys (manual, `npm run deploy:cf` from the Windows desktop):
+
+- **2026-11-30 17:38 UTC**, Worker version `5f1c4de3`: the phone layout with the bottom sheet, the view in the
+  address and the log color scale (commit `634517c`). Run by Jan from his terminal, because Claude Code's
+  automatic safety check refuses a live deploy in an unattended session. Checked live the same day with
+  df1-io's `.working/mkt/look.mjs` at 390x844 with touch (no sideways scroll, no control under 44 px, the sheet
+  opens, top routes drawn, no console error) and `desktop.mjs` at 1440x900 (clear, search, view and metric
+  switches, top routes, reload from the address, a malformed address falls back to defaults; no console error).
 
 ---
 
@@ -186,7 +195,7 @@ No environment variables are needed for static JSON mode. To point at a live API
 
 ---
 
-## Deploying to Cloudflare (prepared 2026-11-22, not yet live)
+## Deploying to Cloudflare (prepared and cut over 2026-11-22)
 
 The site can move from Netlify to a Cloudflare Worker named `marketplace-data-platform` that serves the Vite build
 as static assets (free plan; static asset requests are free and do not count as Worker requests). Config:
