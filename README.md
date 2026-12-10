@@ -224,7 +224,8 @@ The full database is available as a `.bacpac` export (49 MB) in the [GitHub Rele
 
 The v1.0 export predates the 2026-12-09 correction: its `vw_geo` has no `order_item_id`, and the app's queries need
 that column. After importing, run the `CREATE OR ALTER VIEW vw_geo` batch from `queries/04_queries_bonus.sql` once
-(it changes only the view, no data).
+(it changes only the view, no data). Running `queries/Final Project Code and Questions.sql` (the file as submitted)
+redefines `vw_geo` without that column, so rerun the batch from `04_queries_bonus.sql` after it.
 
 For local development the app also works without any database — see Option A above.
 

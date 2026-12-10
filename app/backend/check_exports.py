@@ -4,8 +4,8 @@ Check the exported cities.json and routes.json against the base tables of the lo
 The reference is built here from the base tables at the grain of one order line (order_items), without vw_geo and
 without the queries in main.py, then aggregated in Python the way the app groups cities (normalize_city). For every
 city and route it compares order count, order value, average freight and average distance, and it compares the
-totals with the value and freight of delivered order lines counted once. Any difference stops the run with an
-AssertionError (exit code 1).
+totals with the value and freight of delivered order lines counted once. Any difference prints the problems and
+exits with code 1. City names are grouped with main.py's normalize_city, so the check does not test that function.
 
 Run from the repo root (needs LOCAL_DB_NAME in .env, like main.py):
     python app/backend/check_exports.py
@@ -187,7 +187,8 @@ def main(public_dir: Path = PUBLIC_DIR) -> int:
         print("\nFAILED:")
         for p in problems:
             print("  " + p)
-    assert not problems, f"{len(problems)} check(s) failed: the exports do not match the base tables"
+        print(f"{len(problems)} check(s) failed: the exports do not match the base tables")
+        return 1
     print("\nOK: every city and route matches the base tables; the route values add up to the value counted once.")
     return 0
 
