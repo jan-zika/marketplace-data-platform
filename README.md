@@ -96,7 +96,7 @@ package.json                 -- Root tooling: pinned wrangler, build / dev:cf / 
 ### Bonus — Interactive Trade Route Map (Jan Zika)
 - Interactive Leaflet map of Brazil with seller and buyer cities
 - Seller → customer city routes with order counts, distances, and freight values
-- `vw_geo`: reusable view that deduplicates geolocation and pre-computes seller-to-customer distance per order line (one row per item in `order_items`)
+- `vw_geo`: reusable view that deduplicates geolocation and pre-computes seller-to-customer distance per order line (one row per item in `order_items`; join it on `order_id` and `order_item_id`)
 
 ---
 
@@ -145,8 +145,13 @@ value and weighted n times in the averages, and each line was paired with every 
 values added up to R$ 19,684,301.36 instead of R$ 15,346,765.47 (São Paulo as a seller city: R$ 4.11 million
 instead of R$ 3.07 million). City order counts and coordinates did not change; avg distance and avg freight
 changed for most cities; 2 route order counts changed and 2 routes were dropped (multi-seller orders where one
-seller's zip code has no coordinates). The queries now aggregate one order-line CTE, and
-`app/backend/check_exports.py` rebuilds every city and route from the base tables and fails on any difference.
+seller's zip code has no coordinates). The cause was in `vw_geo` itself: it had one row per order line but no line
+number, and its comment said to join it on `order_id`. The view now carries `order_item_id` and its comment says to
+join on `order_id` and `order_item_id`; the three queries read `vw_geo` joined to `order_items` on both keys, so the
+view stays the one source of the map's geography. The example route query in `queries/04_queries_bonus.sql` is
+corrected the same way. The submitted `queries/Final Project Code and Questions.sql` is left as submitted.
+`app/backend/check_exports.py` rebuilds every city and route from the base tables without `vw_geo` and fails on any
+difference.
 
 ### Live Demo
 
@@ -216,6 +221,10 @@ Run the check after every export and before every deploy of new data.
 ## Database Setup
 
 The full database is available as a `.bacpac` export (49 MB) in the [GitHub Releases](../../releases). Import it into SQL Server or Azure SQL using SSMS: **Tasks → Import Data-tier Application**.
+
+The v1.0 export predates the 2026-12-09 correction: its `vw_geo` has no `order_item_id`, and the app's queries need
+that column. After importing, run the `CREATE OR ALTER VIEW vw_geo` batch from `queries/04_queries_bonus.sql` once
+(it changes only the view, no data).
 
 For local development the app also works without any database — see Option A above.
 

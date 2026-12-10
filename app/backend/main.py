@@ -103,38 +103,30 @@ JOIN geo gc ON gc.zip = c.customer_zip_code_prefix
 WHERE gc.lat IS NOT NULL AND gc.lng IS NOT NULL
 """
 
-# One row per delivered order line (order_items) whose customer and seller zip codes both have coordinates: the
-# rows vw_geo holds, plus the price and the seller and customer cities, which vw_geo does not carry. The three queries
-# below aggregate these rows directly, so every line is counted once. (They used to join order_items to vw_geo again
-# on order_id; vw_geo already has one row per line, so an order with n lines produced n x n rows, which counted its
-# value n times and weighted its freight and distance n times, and paired each line with every seller of the order.)
-# Averages are computed in Python from the sums and line counts, so cities and routes whose names normalize to the
-# same key merge exactly.
+# One row per delivered order line with coordinates at both ends, read from vw_geo (queries/04_queries_bonus.sql), which
+# carries the geography: coordinates averaged per zip code and the seller-to-customer distance. vw_geo has one row per
+# order line, so it is joined to order_items on order_id AND order_item_id for the price and the seller, and to orders
+# and customers for the customer city. The three queries below aggregate these rows, so every line is counted once.
+# (They used to join order_items to vw_geo on order_id alone; an order with n lines then produced n x n rows, which
+# counted its value n times, weighted its freight and distance n times, and paired each line with every seller of the
+# order.) Averages are computed in Python from the sums and line counts, so cities and routes whose names normalize
+# to the same key merge exactly. Needs vw_geo with order_item_id (added 2026-12-09): rerun the view script on a
+# database restored from the v1.0 export.
 LINES_CTE = """
-WITH geo AS (
-    SELECT geolocation_zip_code_prefix AS zip,
-           AVG(geolocation_lat) AS lat,
-           AVG(geolocation_lng) AS lng
-    FROM geolocation
-    GROUP BY geolocation_zip_code_prefix
-),
-lines AS (
-    SELECT oi.order_id,
+WITH lines AS (
+    SELECT g.order_id,
            oi.price,
-           oi.freight_value,
+           g.freight_value,
            s.seller_city, s.seller_state,
            c.customer_city, c.customer_state,
-           SQRT(
-               POWER((gc.lat - gs.lat) * 111.0, 2) +
-               POWER((gc.lng - gs.lng) * 111.0, 2)
-           ) AS distance_km                  -- same approximation as vw_geo
-    FROM order_items oi
-    JOIN orders o    ON o.order_id    = oi.order_id
-    JOIN customers c ON c.customer_id = o.customer_id
-    JOIN sellers s   ON s.seller_id   = oi.seller_id
-    JOIN geo gc      ON gc.zip        = c.customer_zip_code_prefix
-    JOIN geo gs      ON gs.zip        = s.seller_zip_code_prefix
-    WHERE o.order_status = 'delivered'
+           g.distance_km
+    FROM vw_geo g
+    JOIN order_items oi ON oi.order_id      = g.order_id
+                       AND oi.order_item_id = g.order_item_id
+    JOIN sellers s      ON s.seller_id      = oi.seller_id
+    JOIN orders o       ON o.order_id       = g.order_id
+    JOIN customers c    ON c.customer_id    = o.customer_id
+    WHERE g.order_status = 'delivered'
 )
 """
 
