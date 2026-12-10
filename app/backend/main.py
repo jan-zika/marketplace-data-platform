@@ -276,7 +276,8 @@ def get_cities():
                 'buyer_avg_distance':   round(b['avg_distance_sum'] / b['n'], 2) if b and b['n'] else 0,
             })
 
-        result.sort(key=lambda x: x['seller_order_count'], reverse=True)
+        # Ties broken by key so that a new export differs from the last one only where the data changed
+        result.sort(key=lambda x: (-x['seller_order_count'], x['city_key']))
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -342,7 +343,7 @@ def get_routes():
                 'total_revenue':  round(a['total_revenue'], 2),
             })
 
-        result.sort(key=lambda x: x['order_count'], reverse=True)
+        result.sort(key=lambda x: (-x['order_count'], x['seller_key'], x['customer_key']))
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
