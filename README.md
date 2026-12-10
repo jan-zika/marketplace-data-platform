@@ -49,8 +49,8 @@ app/
       components/
         BrazilMap.jsx        -- Leaflet map: circles, route lines, tooltips
     public/
-      cities.json            -- Pre-exported city data (514 KB, 1 674 cities)
-      routes.json            -- Pre-exported route data (12.7 MB, 35 759 routes)
+      cities.json            -- Pre-exported city data (513 KB, 1 674 cities; exported 2026-12-09)
+      routes.json            -- Pre-exported route data (12.7 MB, 35 757 routes; exported 2026-12-09)
       favicon.*, logo/       -- DF1 brand kit favicons and the df1.io logo (header credit)
       _headers               -- Cache and security headers (Cloudflare and Netlify both read it)
     index.html
@@ -60,6 +60,8 @@ app/
 
   backend/
     main.py                  -- FastAPI + pyodbc, /api/cities and /api/routes
+    export_static.py         -- Writes cities.json and routes.json from the same functions
+    check_exports.py         -- Checks both files against the base tables (fails on any difference)
     requirements.txt
 
   start.ps1                  -- PowerShell launcher (starts both services)
@@ -94,7 +96,7 @@ package.json                 -- Root tooling: pinned wrangler, build / dev:cf / 
 ### Bonus — Interactive Trade Route Map (Jan Zika)
 - Interactive Leaflet map of Brazil with seller and buyer cities
 - Seller → customer city routes with order counts, distances, and freight values
-- `vw_geo`: reusable view that deduplicates geolocation and pre-computes seller-to-customer distance per order
+- `vw_geo`: reusable view that deduplicates geolocation and pre-computes seller-to-customer distance per order line (one row per item in `order_items`)
 
 ---
 
@@ -129,6 +131,23 @@ The `app/` folder contains a full-stack web app for exploring trade routes betwe
   route took the top of the scale and everything else was the lowest blue. Stronger routes are drawn on top.
 - **Branding:** DF1 palette, the DF1 brand kit favicon set and the df1.io logo linking to https://df1.io
 
+### What the figures mean (corrected 2026-12-09)
+
+All figures cover delivered orders whose customer and seller zip codes both have coordinates (109,661 order lines
+in 96,002 orders on 2026-12-09). Order value is price plus freight, each order line counted once. Avg freight and
+avg distance are averages per order line. Order count counts an order once per city or route; an order with
+sellers in two cities counts for both seller cities and both routes. A city appears on the seller or buyer side
+only if that side has at least 5 orders under one spelling of its name.
+
+Correction of 2026-12-09: until then the three queries in `app/backend/main.py` joined `order_items` to `vw_geo`
+again, although `vw_geo` already has one row per order line. An order with n lines was counted n times in order
+value and weighted n times in the averages, and each line was paired with every seller of the order. The route
+values added up to R$ 19,684,301.36 instead of R$ 15,346,765.47 (São Paulo as a seller city: R$ 4.11 million
+instead of R$ 3.07 million). City order counts and coordinates did not change; avg distance and avg freight
+changed for most cities; 2 route order counts changed and 2 routes were dropped (multi-seller orders where one
+seller's zip code has no coordinates). The queries now aggregate one order-line CTE, and
+`app/backend/check_exports.py` rebuilds every city and route from the base tables and fails on any difference.
+
 ### Live Demo
 
 Served as static JSON (no backend required) by the Cloudflare Worker `marketplace-data-platform` since the cutover
@@ -143,6 +162,9 @@ Deploys (manual, `npm run deploy:cf` from the Windows desktop):
   df1-io's `.working/mkt/look.mjs` at 390x844 with touch (no sideways scroll, no control under 44 px, the sheet
   opens, top routes drawn, no console error) and `desktop.mjs` at 1440x900 (clear, search, view and metric
   switches, top routes, reload from the address, a malformed address falls back to defaults; no console error).
+- **Pending (2026-12-09):** the corrected `cities.json` and `routes.json` (see "What the figures mean"). Until this
+  deploy runs, the live site shows the inflated order values and averages. Deploy after Jan's approval, then
+  recapture the df1.io screenshots that show order value or freight.
 
 ---
 
@@ -176,6 +198,18 @@ Open `http://localhost:5173`.
    ```
 
 Requires Python 3.11+, Node 18+, and [ODBC Driver 18 for SQL Server](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server).
+
+### Regenerating the static data
+
+`app/backend/main.py` reads the local SQL Server database named by `LOCAL_DB_NAME` in `.env` (Windows
+authentication). From the repo root, with the packages in `app/backend/requirements.txt` installed:
+
+```bash
+python app/backend/export_static.py   # writes app/frontend/public/cities.json and routes.json
+python app/backend/check_exports.py   # compares every city and route with the base tables; exit code 1 on any difference
+```
+
+Run the check after every export and before every deploy of new data.
 
 ---
 
