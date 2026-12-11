@@ -167,9 +167,12 @@ Deploys (manual, `npm run deploy:cf` from the Windows desktop):
   df1-io's `.working/mkt/look.mjs` at 390x844 with touch (no sideways scroll, no control under 44 px, the sheet
   opens, top routes drawn, no console error) and `desktop.mjs` at 1440x900 (clear, search, view and metric
   switches, top routes, reload from the address, a malformed address falls back to defaults; no console error).
-- **Pending (2026-12-09):** the corrected `cities.json` and `routes.json` (see "What the figures mean"). Until this
-  deploy runs, the live site shows the inflated order values and averages. Deploy after Jan's approval, then
-  recapture the df1.io screenshots that show order value or freight.
+- **2026-12-11 00:23 UTC** (2026-12-10 19:23 ET), Worker version `0c78e68e`: the corrected `cities.json` and
+  `routes.json` (see "What the figures mean"; PR 1, merge commit `a3bcc4e`). Run from an unattended desktop session
+  after Jan's approval; `python app/backend/check_exports.py` printed OK before the deploy. Checked live the same
+  day: `/`, `/cities.json` and `/routes.json` answer 200, the live `routes.json` is identical to the checked export
+  (35,757 routes, values adding up to R$ 15,346,765.47). Still open: recapture the df1.io screenshots that show
+  order value or freight.
 
 ---
 
