@@ -22,15 +22,20 @@ before joining.
 
 -- ------------------------------------------------------------
 -- View: vw_geo
--- Junction view: resolves lat/lng for every order (customer + seller)
+-- Junction view: resolves lat/lng for every order line (customer + seller)
 --
--- Deduplicates geolocation once (AVG per zip) and joins to both
--- customers and sellers via zip code prefix. Any analytical query
--- needing coordinates just joins this view on order_id — no need
--- to repeat the deduplication logic.
+-- One row per order line (order_items) whose customer and seller zip
+-- codes both have coordinates. Deduplicates geolocation once (AVG per
+-- zip) and joins to both customers and sellers via zip code prefix.
+-- Any analytical query needing coordinates joins this view on
+-- order_id AND order_item_id, so no need to repeat the deduplication
+-- logic. Joining on order_id alone pairs every line of an order with
+-- every other line: an order with n lines is counted n times.
+-- (Corrected 2026-12-09: order_item_id added; before, the view had
+-- the same grain but no line number to join on.)
 --
 -- Columns available for downstream queries:
---   order_id, freight_value, order_status
+--   order_id, order_item_id, freight_value, order_status
 --   customer_state, customer_lat, customer_lng
 --   seller_state,   seller_lat,   seller_lng
 --   distance_km  (Euclidean approx, sufficient for correlation analysis)
@@ -54,6 +59,7 @@ WITH geo AS (
 )
 SELECT
     o.order_id,
+    oi.order_item_id,
     o.order_status,
     oi.freight_value,
     c.customer_state,
@@ -79,17 +85,20 @@ GO
 -- BONUS QUERY: Which seller-to-customer city routes handle the most orders?
 -- More granular than state-level — reveals which specific cities
 -- are supply hubs vs. demand hubs across Brazil.
+-- Joined on both keys so each order line counts once; order_count
+-- counts distinct orders, the averages are per order line.
 
 SELECT TOP 10
     s.seller_city   + ' (' + g.seller_state   + ')' +
     ' -> ' +
     c.customer_city + ' (' + g.customer_state + ')'   AS route,
-    COUNT(*)                                          AS order_count,
+    COUNT(DISTINCT g.order_id)                        AS order_count,
     CAST(AVG(g.distance_km)          AS DECIMAL(10,1)) AS avg_distance_km,
     CAST(AVG(g.distance_km) * 0.6214 AS DECIMAL(10,1)) AS avg_distance_mi,
     CAST(AVG(g.freight_value) AS DECIMAL(10,2))       AS avg_freight_value
 FROM vw_geo g
-JOIN order_items oi ON oi.order_id   = g.order_id
+JOIN order_items oi ON oi.order_id      = g.order_id
+                   AND oi.order_item_id = g.order_item_id
 JOIN sellers s      ON s.seller_id   = oi.seller_id
 JOIN orders o       ON o.order_id    = g.order_id
 JOIN customers c    ON c.customer_id = o.customer_id

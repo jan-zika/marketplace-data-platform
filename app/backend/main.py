@@ -103,82 +103,60 @@ JOIN geo gc ON gc.zip = c.customer_zip_code_prefix
 WHERE gc.lat IS NOT NULL AND gc.lng IS NOT NULL
 """
 
-RAW_SELLERS_SQL = """
-WITH geo AS (
-    SELECT geolocation_zip_code_prefix AS zip,
-           AVG(geolocation_lat) AS lat,
-           AVG(geolocation_lng) AS lng
-    FROM geolocation
-    GROUP BY geolocation_zip_code_prefix
+# One row per delivered order line with coordinates at both ends, read from vw_geo (queries/04_queries_bonus.sql), which
+# carries the geography: coordinates averaged per zip code and the seller-to-customer distance. vw_geo has one row per
+# order line, so it is joined to order_items on order_id AND order_item_id for the price and the seller, and to orders
+# and customers for the customer city. The three queries below aggregate these rows, so every line is counted once.
+# (They used to join order_items to vw_geo on order_id alone; an order with n lines then produced n x n rows, which
+# counted its value n times, weighted its freight and distance n times, and paired each line with every seller of the
+# order.) Averages are computed in Python from the sums and line counts, so cities and routes whose names normalize
+# to the same key merge exactly. Needs vw_geo with order_item_id (added 2026-12-09): rerun the view script on a
+# database restored from the v1.0 export.
+LINES_CTE = """
+WITH lines AS (
+    SELECT g.order_id,
+           oi.price,
+           g.freight_value,
+           s.seller_city, s.seller_state,
+           c.customer_city, c.customer_state,
+           g.distance_km
+    FROM vw_geo g
+    JOIN order_items oi ON oi.order_id      = g.order_id
+                       AND oi.order_item_id = g.order_item_id
+    JOIN sellers s      ON s.seller_id      = oi.seller_id
+    JOIN orders o       ON o.order_id       = g.order_id
+    JOIN customers c    ON c.customer_id    = o.customer_id
+    WHERE g.order_status = 'delivered'
 )
-SELECT
-    s.seller_city,
-    s.seller_state,
-    COUNT(DISTINCT g.order_id)               AS order_count,
-    CAST(SUM(oi.price + oi.freight_value) AS DECIMAL(14,2)) AS total_revenue,
-    CAST(AVG(oi.freight_value)            AS DECIMAL(10,2)) AS avg_freight,
-    CAST(AVG(g.distance_km)               AS DECIMAL(10,2)) AS avg_distance_km
-FROM vw_geo g
-JOIN order_items oi ON oi.order_id  = g.order_id
-JOIN sellers s      ON s.seller_id  = oi.seller_id
-JOIN geo gs         ON gs.zip       = s.seller_zip_code_prefix
-WHERE g.order_status = 'delivered'
-  AND gs.lat IS NOT NULL
-GROUP BY s.seller_city, s.seller_state
-HAVING COUNT(DISTINCT g.order_id) >= 5
 """
 
-RAW_BUYERS_SQL = """
-WITH geo AS (
-    SELECT geolocation_zip_code_prefix AS zip,
-           AVG(geolocation_lat) AS lat,
-           AVG(geolocation_lng) AS lng
-    FROM geolocation
-    GROUP BY geolocation_zip_code_prefix
-)
-SELECT
-    c.customer_city,
-    c.customer_state,
-    COUNT(DISTINCT g.order_id)               AS order_count,
-    CAST(SUM(oi.price + oi.freight_value) AS DECIMAL(14,2)) AS total_spend,
-    CAST(AVG(oi.freight_value)            AS DECIMAL(10,2)) AS avg_freight,
-    CAST(AVG(g.distance_km)               AS DECIMAL(10,2)) AS avg_distance_km
-FROM vw_geo g
-JOIN order_items oi ON oi.order_id   = g.order_id
-JOIN orders o       ON o.order_id    = g.order_id
-JOIN customers c    ON c.customer_id = o.customer_id
-JOIN geo gc         ON gc.zip        = c.customer_zip_code_prefix
-WHERE g.order_status = 'delivered'
-  AND gc.lat IS NOT NULL
-GROUP BY c.customer_city, c.customer_state
-HAVING COUNT(DISTINCT g.order_id) >= 5
+# Sums per line; order_count counts each order once per group (an order with sellers in two cities counts in both).
+LINE_SUMS = """
+    COUNT(DISTINCT order_id)                         AS order_count,
+    COUNT(*)                                         AS line_count,
+    CAST(SUM(price + freight_value) AS DECIMAL(14,2)) AS total_value,
+    CAST(SUM(freight_value)         AS DECIMAL(14,2)) AS freight_sum,
+    SUM(distance_km)                                 AS distance_sum
 """
 
-RAW_ROUTES_SQL = """
-WITH geo AS (
-    SELECT geolocation_zip_code_prefix AS zip,
-           AVG(geolocation_lat) AS lat,
-           AVG(geolocation_lng) AS lng
-    FROM geolocation
-    GROUP BY geolocation_zip_code_prefix
-)
-SELECT
-    s.seller_city,
-    s.seller_state,
-    c.customer_city,
-    c.customer_state,
-    COUNT(DISTINCT g.order_id)               AS order_count,
-    CAST(AVG(g.distance_km)               AS DECIMAL(10,2)) AS avg_distance_km,
-    CAST(AVG(g.freight_value)             AS DECIMAL(10,2)) AS avg_freight,
-    CAST(SUM(oi.price + oi.freight_value) AS DECIMAL(14,2)) AS total_revenue
-FROM vw_geo g
-JOIN order_items oi ON oi.order_id   = g.order_id
-JOIN sellers s      ON s.seller_id   = oi.seller_id
-JOIN orders o       ON o.order_id    = g.order_id
-JOIN customers c    ON c.customer_id = o.customer_id
-WHERE g.order_status = 'delivered'
-GROUP BY s.seller_city, s.seller_state, c.customer_city, c.customer_state
-HAVING COUNT(DISTINCT g.order_id) >= 1
+RAW_SELLERS_SQL = LINES_CTE + f"""
+SELECT seller_city, seller_state, {LINE_SUMS}
+FROM lines
+GROUP BY seller_city, seller_state
+HAVING COUNT(DISTINCT order_id) >= 5
+"""
+
+RAW_BUYERS_SQL = LINES_CTE + f"""
+SELECT customer_city, customer_state, {LINE_SUMS}
+FROM lines
+GROUP BY customer_city, customer_state
+HAVING COUNT(DISTINCT order_id) >= 5
+"""
+
+RAW_ROUTES_SQL = LINES_CTE + f"""
+SELECT seller_city, seller_state, customer_city, customer_state, {LINE_SUMS}
+FROM lines
+GROUP BY seller_city, seller_state, customer_city, customer_state
 ORDER BY order_count DESC
 """
 
@@ -238,7 +216,8 @@ def get_cities():
             cur.execute(RAW_BUYERS_SQL)
             raw_buyers = rows_to_dicts(cur)
 
-        def aggregate(rows, city_col, state_col, revenue_col):
+        def aggregate(rows, city_col, state_col):
+            # n = order lines; the averages are per order line, each line counted once
             agg = defaultdict(lambda: {
                 'order_count': 0, 'revenue': 0.0,
                 'avg_freight_sum': 0.0, 'avg_distance_sum': 0.0, 'n': 0,
@@ -247,19 +226,18 @@ def get_cities():
             for r in rows:
                 nk = normalize_city(r[city_col]) + '|' + (r[state_col] or '').lower().strip()
                 a = agg[nk]
-                oc = r['order_count']
-                a['order_count']      += oc
-                a['revenue']          += to_float(r[revenue_col]) or 0
-                a['avg_freight_sum']  += (to_float(r['avg_freight']) or 0) * oc
-                a['avg_distance_sum'] += (to_float(r['avg_distance_km']) or 0) * oc
-                a['n']                += oc
+                a['order_count']      += r['order_count']
+                a['revenue']          += to_float(r['total_value'])
+                a['avg_freight_sum']  += to_float(r['freight_sum'])
+                a['avg_distance_sum'] += to_float(r['distance_sum'])
+                a['n']                += r['line_count']
                 if not a['city']:
                     a['city']  = r[city_col]
                     a['state'] = r[state_col]
             return agg
 
-        sellers = aggregate(raw_sellers, 'seller_city', 'seller_state', 'total_revenue')
-        buyers  = aggregate(raw_buyers,  'customer_city', 'customer_state', 'total_spend')
+        sellers = aggregate(raw_sellers, 'seller_city', 'seller_state')
+        buyers  = aggregate(raw_buyers,  'customer_city', 'customer_state')
 
         all_keys = set(sellers) | set(buyers)
         result = []
@@ -290,7 +268,8 @@ def get_cities():
                 'buyer_avg_distance':   round(b['avg_distance_sum'] / b['n'], 2) if b and b['n'] else 0,
             })
 
-        result.sort(key=lambda x: x['seller_order_count'], reverse=True)
+        # Ties broken by key so that a new export differs from the last one only where the data changed
+        result.sort(key=lambda x: (-x['seller_order_count'], x['city_key']))
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -308,7 +287,7 @@ def get_routes():
             cur.execute(RAW_ROUTES_SQL)
             raw = rows_to_dicts(cur)
 
-        # Aggregate routes that normalize to the same seller→customer pair
+        # Aggregate routes that normalize to the same seller→customer pair; n = order lines, as in get_cities
         agg = defaultdict(lambda: {
             'order_count': 0, 'total_revenue': 0.0,
             'avg_distance_sum': 0.0, 'avg_freight_sum': 0.0, 'n': 0,
@@ -320,12 +299,11 @@ def get_routes():
             cnk = normalize_city(r['customer_city']) + '|' + (r['customer_state'] or '').lower().strip()
             pair = snk + '→' + cnk
             a = agg[pair]
-            oc = r['order_count']
-            a['order_count']      += oc
-            a['total_revenue']    += to_float(r['total_revenue']) or 0
-            a['avg_distance_sum'] += (to_float(r['avg_distance_km']) or 0) * oc
-            a['avg_freight_sum']  += (to_float(r['avg_freight']) or 0) * oc
-            a['n']                += oc
+            a['order_count']      += r['order_count']
+            a['total_revenue']    += to_float(r['total_value'])
+            a['avg_distance_sum'] += to_float(r['distance_sum'])
+            a['avg_freight_sum']  += to_float(r['freight_sum'])
+            a['n']                += r['line_count']
             a['seller_key']   = snk
             a['customer_key'] = cnk
             if not a['seller_city']:
@@ -357,7 +335,7 @@ def get_routes():
                 'total_revenue':  round(a['total_revenue'], 2),
             })
 
-        result.sort(key=lambda x: x['order_count'], reverse=True)
+        result.sort(key=lambda x: (-x['order_count'], x['seller_key'], x['customer_key']))
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
